@@ -254,3 +254,49 @@ Rollback: push ulang kode versi sebelumnya dengan cara yang sama. Ubah `.env` ap
 Restart app: `kill -- -$(cat ~/qr-notifier/logs/start.pid); sleep 2; . ~/qr-notifier/termux/autostart.sh`
 
 Urutan `~/.bashrc` saat ini (terverifikasi): tunnel → app → ai-wa.
+
+---
+
+## 8. Ketahanan background (2026-12-12)
+Target: semua proses tetap hidup kecuali HP mati (baterai habis) atau tanpa internet.
+
+### Lapisan perlindungan
+| Lapisan | Menangani | Waktu pulih |
+|---|---|---|
+| Whitelist Doze + standby bucket EXEMPTED (Termux & Relay Bridge) | Android membatasi app di background | – |
+| `termux-wake-lock` (TermuxService `PARTIAL_WAKE_LOCK`) | CPU tidur saat layar mati | – |
+| Phantom process killer **dimatikan** (`settings put global settings_enable_monitor_phantom_procs false`) | Android 12+ membunuh proses anak Termux (python, cloudflared) | – |
+| Loop `start.sh` app (5 dtk) / `tunnel.sh` (10 dtk) | proses python/cloudflared crash | ±7 dtk (diuji) |
+| **Guard** `~/qr-notifier-ops/guard.sh` (tiap 60 dtk, dari `.bashrc`) | loop app/tunnel/ai-wa mati padahal Termux hidup | app 39 dtk, tunnel 29 dtk, ai-wa 26 dtk (diuji, layar mati) |
+| Watchdog Relay Bridge (AlarmManager tiap 10 mnt + BOOT_COMPLETED) | Termux dibunuh / HP reboot → buka Termux → `.bashrc` | 2 mnt 13 dtk pada tes force-stop (maks ±10 mnt) |
+| healthchecks.io `qr-notifier-app` & `qr-notifier-tunnel` | semua lapisan gagal / HP mati / tanpa internet | alert > 10 mnt |
+
+Urutan `~/.bashrc`: tunnel → app → guard → ai-wa (ai-wa terakhir karena autostart-nya memblokir shell).
+Guard menunggu 60 dtk sebelum cek pertama agar tidak balapan dengan autostart ai-wa (cegah dua loop ai-wa).
+ai-wa yang dinyalakan guard jalan di background dan log-nya ke `~/ai-wa/ai-wa.log` (bukan layar Termux).
+
+Cek guard: `tail ~/qr-notifier-ops/logs/guard.log`. Cek sekali manual: `bash ~/qr-notifier-ops/guard.sh once`.
+
+### Mengganti script yang sedang berjalan
+Bash membaca script sambil jalan; **jangan `cp` menimpa `guard.sh`/`tunnel.sh` yang sedang dieksekusi**. Salin ke file
+sementara lalu `mv` (inode baru), kemudian restart prosesnya:
+```bash
+cp ~/storage/downloads/qr-notifier-ops/guard.sh ~/qr-notifier-ops/guard.sh.new && mv ~/qr-notifier-ops/guard.sh.new ~/qr-notifier-ops/guard.sh
+kill -- -$(cat ~/qr-notifier-ops/guard.pid); . ~/qr-notifier-ops/autostart-guard.sh
+```
+
+### Restart manual & process group
+Proses yang dinyalakan guard atau dari shell interaktif punya process group sendiri, jadi `kill -- -$(cat <file>.pid)` jalan.
+Proses yang dinyalakan `.bashrc` saat Termux baru dibuka **berbagi satu process group** (job control belum aktif saat
+`.bashrc` dibaca), sehingga `kill -- -PID` gagal "No such process" (aman, tidak membunuh apa pun). Untuk kasus itu:
+force-stop Termux (`adb shell am force-stop com.termux`) lalu buka Termux lagi (atau tunggu Watchdog ≤10 mnt).
+**Jangan** `kill -- -<PGID bersama>`: itu membunuh semua (tunnel, app, guard, ai-wa) sekaligus.
+
+### Celah tersisa (diterima user 2026-12-12)
+- **Termux hidup tapi loop guard ikut mati**: tidak ada yang menyalakan guard lagi sampai Termux dibuka ulang. Mitigasi:
+  healthchecks.io alert. Watchdog `RUN_COMMAND` (Relay Bridge v1.5, e234a13) **tidak bisa dipakai**: Termux di HP ini
+  build Google Play (`googleplay.2026.10.09`) yang tidak punya `RunCommandService`/izin `RUN_COMMAND`; v1.5 otomatis
+  fallback ke buka Termux. Opsi bila perlu: pindah ke Termux F-Droid/GitHub (uninstall + pasang ulang semua).
+  `allow-external-apps` tidak di-set.
+- Setelah reboot, bila HP memakai PIN/pola, data Termux baru bisa dibaca setelah unlock pertama.
+- Samsung "Auto optimization / restart otomatis" (Device care) → sama dengan reboot.
