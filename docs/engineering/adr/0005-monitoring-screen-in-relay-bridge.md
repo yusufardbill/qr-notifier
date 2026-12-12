@@ -1,6 +1,6 @@
 # ADR-0005: Layar riwayat transaksi di Relay Bridge
 
-Status: Proposed | Tanggal: 2026-12-12 | Owner: Engineering
+Status: Accepted (user, 2026-12-12) | Tanggal: 2026-12-12 | Owner: Engineering
 
 ## Konteks
 User minta "APK untuk monitoring riwayat transaksi yang ditangkap qr-notifier, simple aja". PRD v1.1 menaruh
