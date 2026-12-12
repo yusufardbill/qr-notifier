@@ -193,6 +193,19 @@ class NotificationTest(unittest.TestCase):
         self.assertEqual(self.handle(p2, T0 + 2000).detail, "not_incoming")
         self.assertEqual(len(service.list_unmatched(self.store)), 1)
 
+    def test_old_promo_rows_reclassified_on_open(self):
+        from qrnotifier.db import Store
+        p = notif("")
+        p["text"] = "Peluang menang trip Korea!"
+        pid = self.handle(p, T0 + 1000).payment_id
+        q = notif("", key="k2")
+        q["text"] = "Kamu menerima uang"                      # incoming tanpa nominal: tetap terlihat
+        self.handle(q, T0 + 2000)
+        with self.store.tx() as con:                          # tiru data lama sebelum aturan noise
+            con.execute("UPDATE payments SET note = 'amount_unparsed' WHERE id = ?", (pid,))
+        Store(self.store.path)
+        self.assertEqual([r["note"] for r in service.list_unmatched(self.store)], ["amount_unparsed"])
+
     def test_amount_from_big_text(self):
         p = notif("")
         p.update(title="Pembayaran Masuk", text="", big_text=f"{self.amount_text} diterima di ShaziaDev, Service.")

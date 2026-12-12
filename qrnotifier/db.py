@@ -61,6 +61,10 @@ class Store:
         try:
             con.execute("PRAGMA journal_mode=WAL")
             con.executescript(SCHEMA)
+            # Data sebelum aturan `noise` (2026-12-12): tanpa nominal + bukan uang masuk = promo. Idempoten.
+            con.execute("UPDATE payments SET note = 'noise' WHERE matched = 0 AND amount IS NULL "
+                        "AND kind = 'unknown' AND note = 'amount_unparsed'")
+            con.commit()
         finally:
             con.close()
 
