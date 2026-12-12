@@ -10,12 +10,13 @@ backend CekServis ─HTTPS─▶ Cloudflare (qr.notakilat.my.id) ─tunnel─▶
 |---|---|
 | HP | Samsung A04e SM-A042F, Android 14, ADB serial `R9RW400HKXA` |
 | Origin | `http://127.0.0.1:8766` (app Python stdlib, kode milik Engineer) |
-| Tunnel | Cloudflare named tunnel `qr-notifier`, dikelola dari dashboard (mode token) |
+| Tunnel | Cloudflare named tunnel `qr-notifier`, **dikelola lokal lewat CLI** (`~/qr-notifier-ops/config.yml`), tanpa Zero Trust |
 | Hostname | `qr.notakilat.my.id` |
+| Tunnel ID | `0beb01a7-7861-46f2-959a-54bfc114f226` (dibuat 2026-12-12; CNAME `qr` → `<id>.cfargotunnel.com`) |
 | Path yang diekspos | `POST /api/v1/transactions`, `GET /api/v1/transactions/{trx_id}`, `GET /healthz` (meniru QRISGate, lihat `docs/engineering/api-contract.md`). Yang lain → 404 |
 | File di HP | `~/qr-notifier-ops/` (`tunnel.sh`, `autostart.sh`, `.env`, `logs/`) |
 | Sumber script | repo `ops/termux/` |
-| Secret | `CF_TUNNEL_TOKEN`, `HEALTHCHECKS_TUNNEL_PING_URL` di `~/qr-notifier-ops/.env`; `HEALTHCHECKS_PING_URL` di `.env` app. Tidak ada di repo. |
+| Secret | Kredensial tunnel `~/.cloudflared/<UUID>.json` (chmod 600); `HEALTHCHECKS_TUNNEL_PING_URL` di `~/qr-notifier-ops/.env`; `HEALTHCHECKS_PING_URL` di `.env` app. Tidak ada di repo. |
 
 > ADB tidak bisa menjalankan perintah di dalam Termux (`run-as` ditolak, Termux bukan build debuggable).
 > Semua langkah "di Termux" harus diketik user langsung di HP. ADB hanya untuk push file ke `/sdcard/Download`.
@@ -70,19 +71,38 @@ Uji juga kirim email ke alamat @notakilat.my.id (ImprovMX) dan kirim lewat Brevo
 
 ---
 
-## 2. Buat tunnel (Cloudflare Zero Trust)
+## 2. Tunnel lokal via CLI (tanpa Zero Trust)
+Dipilih 2026-12-12 karena aktivasi Zero Trust Free tertahan verifikasi kartu, dan user memilih jalur tanpa kartu.
 Boleh dikerjakan saat zona masih Pending; hostname baru jalan setelah zona Active.
 
-1. one.dash.cloudflare.com → Networks → Tunnels → Create tunnel → **Cloudflared** → nama `qr-notifier`.
-2. Salin token dari perintah install (`cloudflared service install <TOKEN>`): ambil bagian `<TOKEN>` saja.
-   Ini secret: simpan hanya di `.env` HP (dan password manager).
-3. Public Hostname → Add:
-   - Subdomain `qr`, domain `notakilat.my.id`
-   - **Path:** `^/(api/v1/transactions(/[^/]*)?|healthz)$`
-   - Service: `HTTP` → `127.0.0.1:8766`
-4. Pastikan tidak ada public hostname lain di tunnel ini. Request yang tidak cocok dengan path di atas
-   jatuh ke catch-all `http_status:404`, jadi `/webhook` dan `/heartbeat` tidak bisa diakses dari internet.
-5. Opsional (nanti): Cloudflare Access service token di depan hostname sebagai lapisan kedua selain API key.
+Semua dikerjakan `ops/termux/setup-tunnel.sh` di Termux (sekali, idempotent):
+1. `cloudflared tunnel login`: buka URL di browser HP, login, pilih zona `notakilat.my.id`, Authorize.
+   Menghasilkan `~/.cloudflared/cert.pem` (izin kelola tunnel + DNS akun).
+2. `cloudflared tunnel create qr-notifier` → `~/.cloudflared/<UUID>.json` (kredensial untuk menjalankan tunnel).
+3. `cloudflared tunnel route dns qr-notifier qr.notakilat.my.id` → CNAME `qr` → `<UUID>.cfargotunnel.com` (proxied).
+4. Menulis `~/qr-notifier-ops/config.yml`:
+   ```yaml
+   tunnel: <UUID>
+   credentials-file: /data/data/com.termux/files/home/.cloudflared/<UUID>.json
+   no-autoupdate: true
+   ingress:
+     - hostname: qr.notakilat.my.id
+       path: ^/(api/v1/transactions(/[^/]*)?|healthz)$
+       service: http://127.0.0.1:8766
+     - service: http_status:404
+   ```
+   lalu `ingress validate` dan menampilkan aturan mana yang kena untuk tiap path.
+   Diuji 2026-12-12 (cloudflared 2024.10 di Mac, config dummy): `/api/v1/transactions`, `/api/v1/transactions/{id}`
+   (termasuk dengan query string), `/healthz` → app; `/webhook`, `/heartbeat`, `/`, `/healthz/x`,
+   `/api/v1/transactions/a/b`, hostname lain → 404.
+   Catatan 2026-12-12: callback login tidak sampai ke cloudflared ("Waiting for login..." terus) karena Authorize
+   dilakukan di browser HP yang **mengunduh** `cert.pem` ke `/sdcard/Download`. Solusi: Ctrl+C, lalu
+   `mv ~/storage/downloads/cert.pem ~/.cloudflared/cert.pem && chmod 600 ~/.cloudflared/cert.pem`, jalankan ulang
+   script. Jangan biarkan `cert.pem` di `/sdcard` (bisa dibaca app lain).
+5. Setelah selesai: **`rm ~/.cloudflared/cert.pem`**. Menjalankan tunnel hanya butuh `<UUID>.json`.
+   Login ulang hanya kalau perlu create/delete tunnel atau route DNS.
+
+Opsional (nanti): Cloudflare Access service token sebagai lapisan kedua (butuh Zero Trust aktif).
 
 > Catatan keamanan untuk app: request dari tunnel sampai ke app dari **127.0.0.1** (dari cloudflared).
 > Jadi app tidak boleh menganggap "datang dari localhost = tepercaya". `/webhook` dan `/heartbeat` tetap wajib
@@ -99,8 +119,10 @@ adb -s R9RW400HKXA push ops/termux/. /sdcard/Download/qr-notifier-ops/
 ```
 Di Termux (user mengetik di HP):
 ```bash
+termux-setup-storage                                   # sekali, kalau ~/storage belum ada
 bash ~/storage/downloads/qr-notifier-ops/install.sh   # pkg install cloudflared, salin ke ~/qr-notifier-ops, pasang autostart
-nano ~/qr-notifier-ops/.env                            # isi CF_TUNNEL_TOKEN=...
+bash ~/qr-notifier-ops/setup-tunnel.sh                 # login + create + route dns + config.yml (§2)
+rm ~/.cloudflared/cert.pem                             # setelah setup sukses
 . ~/qr-notifier-ops/autostart.sh                       # nyalakan sekarang (atau buka ulang Termux)
 tail -n 30 ~/qr-notifier-ops/logs/cloudflared.log      # cari "Registered tunnel connection" (biasanya 4x)
 ```
@@ -167,10 +189,68 @@ check itu langsung merah.
 |---|---|
 | `curl https://qr.notakilat.my.id/healthz` → 530 / error 1033 | Tunnel tidak tersambung. Di Termux: `tail ~/qr-notifier-ops/logs/cloudflared.log`, `cat ~/qr-notifier-ops/logs/tunnel.log`. Cek sinyal/kuota data HP. |
 | → 502 Bad Gateway | Tunnel sehat, app di 8766 mati. `tail ~/qr-notifier/logs/qr-notifier.log` (loop restart 5 detik di `~/qr-notifier/termux/start.sh`). |
+| `curl` di Termux: `CANNOT LINK EXECUTABLE ... ngtcp2_...` | libcurl ter-upgrade tanpa dependensinya (terjadi 2026-12-12 saat `pkg install curl`). Perbaiki: `apt install -y --only-upgrade libngtcp2 libnghttp3 libnghttp2 openssl`. Jangan `pkg upgrade` penuh tanpa rencana (bisa mengganti versi Python yang dipakai ai-wa/app). |
 | → 503 `/healthz` | App jalan tapi SQLite tidak sehat (`~/qr-notifier/data/qr.db`: disk penuh / file rusak). Cek log app. |
 | → 404 untuk `/api/v1/transactions` | Regex path di Public Hostname salah, atau zona belum Active. |
-| Tunnel tidak menyala setelah Termux dibuka | `.env` belum diisi (`logs/tunnel.log` bilang token kosong), atau baris autostart tidak ada di `.bashrc` (`head -3 ~/.bashrc`). |
-| Restart manual | `kill $(cat ~/qr-notifier-ops/tunnel.pid); pkill cloudflared; . ~/qr-notifier-ops/autostart.sh` |
+| Tunnel tidak menyala setelah Termux dibuka | `config.yml` belum ada (`logs/tunnel.log`: jalankan setup-tunnel.sh), atau baris autostart tidak ada di `.bashrc` (`head -3 ~/.bashrc`). |
+| Restart manual tunnel | `kill -- -$(cat ~/qr-notifier-ops/tunnel.pid); sleep 2; . ~/qr-notifier-ops/autostart.sh` (bunuh seluruh process group: tunnel.sh + loop ping + cloudflared) |
 
-**Rotasi token tunnel** (⚠️ produksi, konfirmasi user): Zero Trust → Tunnels → `qr-notifier` → Refresh token,
-ganti `CF_TUNNEL_TOKEN` di `.env` HP, lalu restart manual seperti di atas.
+**Rotasi kredensial tunnel** (⚠️ produksi, konfirmasi user; downtime ~1 menit), mis. kalau HP hilang/dicuri:
+di perangkat mana pun yang sudah `cloudflared tunnel login`: `cloudflared tunnel cleanup qr-notifier && cloudflared tunnel delete qr-notifier`
+(atau hapus dari dashboard), hapus `~/.cloudflared/<UUID>.json` lama di HP, lalu jalankan ulang `setup-tunnel.sh`
+(route dns menimpa CNAME ke UUID baru), restart manual seperti di atas.
+
+---
+
+## 6. Menjalankan perintah Termux dari Mac via ADB
+ADB tidak bisa masuk shell Termux, tapi bisa mengetik ke layar (HP menyala & tidak terkunci, Termux di depan):
+```bash
+adb -s R9RW400HKXA shell input keyevent 224                 # bangunkan layar kalau dozing
+adb -s R9RW400HKXA shell am start -n com.termux/.app.TermuxActivity
+adb -s R9RW400HKXA shell input keycombination 113 57 31     # Ctrl+Alt+C = sesi baru (jangan ketik di sesi ai-wa!)
+adb -s R9RW400HKXA shell "input text 'perintah%sdengan%sspasi%s>%s~/storage/downloads/out.log%s2>&1'"; adb -s R9RW400HKXA shell input keyevent 66
+adb -s R9RW400HKXA shell cat /sdcard/Download/out.log      # baca hasil
+adb -s R9RW400HKXA shell input keycombination 113 31        # Ctrl+C
+```
+Spasi ditulis `%s`. Pakai `~` literal (jangan biarkan shell Mac meng-expand-nya), hindari tanda kutip tunggal di dalam teks.
+Jangan pernah mencetak secret ke file output. Hapus file output di `/sdcard` setelah dibaca.
+Sesi Termux pertama menjalankan ai-wa di foreground: jangan kirim Ctrl+C ke sana.
+
+---
+
+## 7. App qr-notifier di HP (dipasang 2026-12-12)
+Kode dari repo (`qrnotifier/`, `termux/`, `requirements.txt`, `.env.example`) di-push ke `/sdcard/Download/qr-notifier/`,
+disalin ke `~/qr-notifier/`, `pip install -r requirements.txt` (segno 1.6.6).
+`.env` dibuat `ops/termux/setup-app-env.sh`: secret (`LISTENER_TOKEN`, API key CekServis, HMAC secret) di-generate **di HP**
+dengan `python -m qrnotifier gen-secret`; `.env` hanya menyimpan sha256 API key. Nilai mentah untuk pihak lain ada di
+`~/qr-notifier/handover-secrets.txt` (chmod 600) → salin ke env backend CekServis (Dokploy) dan Relay Bridge, lalu hapus file itu.
+`callback_url` CekServis saat ini **kosong** (keputusan user 2026-12-12, usulan Engineer): callback langsung `failed`
+tanpa retry, CekServis mengandalkan polling.
+
+Saat endpoint CekServis siap (urutan wajib, ⚠️ produksi, konfirmasi user):
+1. **Update kode app dulu.** Kode di HP (dipasang 2026-12-12) masih mengirim header `X-QRN-Event: order.paid`;
+   versi repo sudah `transaction.paid` sesuai kontrak (`docs/engineering/api-contract.md` §6). Lihat "Update kode app" di bawah.
+2. Isi URL https di `CLIENTS` `~/qr-notifier/.env`, restart app.
+3. `python -m qrnotifier resend-callback <order_id>` untuk order PAID yang perlu dikirim ulang.
+
+### Update kode app (redeploy) ⚠️ produksi, konfirmasi user
+Dari Mac (test lulus dulu: `.venv/bin/python -m unittest discover -s tests -t .`):
+```bash
+adb -s R9RW400HKXA shell rm -r /sdcard/Download/qr-notifier        # sisa deploy lama, kalau ada
+adb -s R9RW400HKXA shell mkdir -p /sdcard/Download/qr-notifier
+adb -s R9RW400HKXA push qrnotifier termux requirements.txt /sdcard/Download/qr-notifier/
+```
+Di Termux (sesi kedua, bukan sesi ai-wa). `.env`, `data/`, `logs/` tidak disentuh:
+```bash
+cd ~/qr-notifier && cp -r ~/storage/downloads/qr-notifier/. . && find qrnotifier -name __pycache__ -prune -exec rm -r {} +
+pip install -r requirements.txt
+python -c "from qrnotifier import config; config.load(); print('config OK')"
+kill -- -$(cat logs/start.pid); sleep 2; . termux/autostart.sh
+tail -n 3 logs/qr-notifier.log          # "qr-notifier listen di 127.0.0.1:8766"
+```
+Cek dari luar: `curl https://qr.notakilat.my.id/healthz` → 200. Catat versi/commit yang dideploy di `changelog.md`.
+Rollback: push ulang kode versi sebelumnya dengan cara yang sama. Ubah `.env` app = ⚠️ produksi, konfirmasi user.
+
+Restart app: `kill -- -$(cat ~/qr-notifier/logs/start.pid); sleep 2; . ~/qr-notifier/termux/autostart.sh`
+
+Urutan `~/.bashrc` saat ini (terverifikasi): tunnel → app → ai-wa.

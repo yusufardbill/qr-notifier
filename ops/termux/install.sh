@@ -5,15 +5,14 @@ set -e
 SRC=~/storage/downloads/qr-notifier-ops
 DST=~/qr-notifier-ops
 
-pkg install -y cloudflared curl
+pkg install -y cloudflared curl python
 mkdir -p "$DST/logs"
-cp "$SRC/tunnel.sh" "$SRC/autostart.sh" "$DST/"
-chmod +x "$DST/tunnel.sh"
+cp "$SRC/tunnel.sh" "$SRC/autostart.sh" "$SRC/setup-tunnel.sh" "$DST/"
+chmod +x "$DST/tunnel.sh" "$DST/setup-tunnel.sh"
 
 if [ ! -f "$DST/.env" ]; then
   cp "$SRC/env.example" "$DST/.env"
   chmod 600 "$DST/.env"
-  echo ">> Isi CF_TUNNEL_TOKEN di $DST/.env  (nano $DST/.env)"
 fi
 
 # Sisipkan autostart di BARIS PERTAMA ~/.bashrc (sebelum autostart ai-wa yang memblokir).
@@ -24,4 +23,4 @@ if ! grep -qF "qr-notifier-ops/autostart.sh" ~/.bashrc; then
 fi
 
 cloudflared --version
-echo ">> Selesai. Setelah .env diisi: tutup & buka ulang Termux, atau jalankan:  . ~/qr-notifier-ops/autostart.sh"
+echo ">> Terpasang. Langkah berikutnya (sekali):  bash ~/qr-notifier-ops/setup-tunnel.sh"
