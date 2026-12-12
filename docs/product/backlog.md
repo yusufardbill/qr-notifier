@@ -70,7 +70,7 @@ qr-notifier tidak punya halaman bayar. Story ini jadi syarat integrasi dan didok
 ## P1
 
 ### S7. Layar Riwayat hanya-baca di HP (Relay Bridge v1.4)
-Status: disetujui Product; **menunggu ADR-0005 disetujui user** (`docs/engineering/adr/0005-monitoring-screen-in-relay-bridge.md`).
+Status: disetujui Product; ADR-0005 **Accepted** oleh user 2026-12-12 (`docs/engineering/adr/0005-monitoring-screen-in-relay-bridge.md`).
 **Story:** As the owner, I want a simple screen on my phone showing captured transactions and payments, so that I can check what happened without opening Termux.
 - Given saya membuka layar Riwayat, Then tampil ringkasan hari ini (WIB): jumlah transaksi, jumlah lunas, total rupiah lunas, jumlah pembayaran tidak cocok.
 - Then tampil daftar transaksi terbaru: waktu, `external_order_id`, total, status (`PENDING`/`PAID`/`EXPIRED`, + `late`).

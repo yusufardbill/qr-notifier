@@ -54,7 +54,7 @@ Usaha pribadi skala kecil ingin menerima QRIS DANA dengan **konfirmasi lunas oto
 - Integrasi resmi DANA/Midtrans/Xendit (jalur migrasi bila skala naik).
 - VPS/Dokploy untuk qr-notifier (ditolak user, ADR-0004).
 - Halaman bayar publik di qr-notifier (tampilan bayar = tanggung jawab aplikasi klien).
-- Dashboard web admin atau aksi admin dari UI. Pengecualian (P1, S7, ADR-0005 Proposed): layar **Riwayat hanya-baca** di Relay Bridge, lokal di HP, tanpa aksi. Aksi (link, mark-paid, kirim ulang callback) tetap lewat CLI.
+- Dashboard web admin atau aksi admin dari UI. Pengecualian (P1, S7, ADR-0005 Accepted): layar **Riwayat hanya-baca** di Relay Bridge, lokal di HP, tanpa aksi. Aksi (link, mark-paid, kirim ulang callback) tetap lewat CLI.
 - Membuat app listener baru (pakai ulang Relay Bridge milik user).
 
 ## 6. Review brief: keputusan Product atas celah yang ditemukan
