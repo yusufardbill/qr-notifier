@@ -1,0 +1,2 @@
+# Satu-satunya dependensi di luar stdlib: gambar QR (pure Python, BSD, tanpa dependensi turunan). Lihat ADR-0004.
+segno==1.6.6
