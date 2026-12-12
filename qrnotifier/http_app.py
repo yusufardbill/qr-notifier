@@ -6,6 +6,7 @@ import logging
 import re
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs
 
 from . import service, signing
 from .views import transaction_json
@@ -88,6 +89,8 @@ def make_handler(app: App):
                     return self.webhook()
                 if path == "/heartbeat" and method == "POST":
                     return self.heartbeat()
+                if path == "/admin/history" and method == "GET":
+                    return self.admin_history()
                 return self.error(404, "not_found", "tidak ada")
             except service.ApiError as e:
                 return self.error(e.http, e.code, e.message)
@@ -130,6 +133,17 @@ def make_handler(app: App):
                 raise service.ApiError(401, "unauthorized", "token listener salah")
             app.store.set_state("last_heartbeat", str(app.clock()))
             self.send_json(200, {"ok": True})
+
+        def admin_history(self):
+            # Lokal saja: tunnel Cloudflare hanya meneruskan /api/v1/transactions* dan /healthz (runbook Ops).
+            if not app.listener_ok(self.headers.get("Authorization")):
+                raise service.ApiError(401, "unauthorized", "token listener salah")
+            query = parse_qs(self.path.partition("?")[2])
+            try:
+                limit = int(query.get("limit", ["50"])[0])
+            except ValueError:
+                limit = 50
+            self.ok(200, service.history(app.store, app.clock(), limit))
 
         def do_GET(self):
             self.dispatch("GET")

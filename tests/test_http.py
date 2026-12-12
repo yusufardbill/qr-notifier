@@ -106,6 +106,15 @@ class HttpTest(unittest.TestCase):
         status, body = self.call("POST", "/api/v1/transactions", raw=b"x" * 20000, token=API_KEY)
         self.assertEqual(status, 413)
 
+    def test_admin_history_needs_listener_token(self):
+        self.assertEqual(self.call("GET", "/admin/history")[0], 401)
+        self.assertEqual(self.call("GET", "/admin/history", token=API_KEY)[0], 401)   # api key app tidak cukup
+        status, body = self.call("GET", "/admin/history?limit=5", token=LISTENER)
+        self.assertEqual(status, 200)
+        self.assertEqual(set(body["data"]), {"now", "summary", "orders", "payments"})
+        self.assertLessEqual(len(body["data"]["orders"]), 5)
+        self.assertEqual(self.call("GET", "/admin/history?limit=x", token=LISTENER)[0], 200)
+
     def test_unknown_routes_404(self):
         for method, path in (("GET", "/"), ("GET", "/webhook"), ("GET", "/api/v1/transactions/short"),
                              ("POST", "/orders"), ("POST", "/admin")):

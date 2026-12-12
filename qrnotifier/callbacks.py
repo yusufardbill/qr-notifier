@@ -1,4 +1,4 @@
-"""Antrean callback order.paid ke aplikasi klien, dengan retry tersimpan di SQLite (api-contract.md §4)."""
+"""Antrean callback transaction.paid ke aplikasi klien, dengan retry tersimpan di SQLite (api-contract.md §4)."""
 import json
 import logging
 import threading
@@ -33,7 +33,7 @@ def build_request(order, delivery_id: str, secret: str, now_s: int) -> tuple[byt
     headers = {
         "Content-Type": "application/json",
         "User-Agent": "qr-notifier/1",
-        "X-QRN-Event": "order.paid",
+        "X-QRN-Event": "transaction.paid",
         "X-QRN-Delivery": delivery_id,
         "X-QRN-Timestamp": str(now_s),
         "X-QRN-Signature": signing.sign(secret, now_s, body),

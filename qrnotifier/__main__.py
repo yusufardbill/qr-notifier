@@ -3,10 +3,10 @@
   serve                         jalankan server (127.0.0.1:PORT) + worker callback + ping healthchecks
   create-order <harga> [--client NAMA] [--ref REF]   buat order untuk testing, tampilkan nominal + QR di terminal
   status <order_id>             tampilkan status order
-  list-unmatched                pembayaran yang belum tertaut ke order
+  list-unmatched [--all]        pembayaran yang belum tertaut ke order (--all: termasuk promo/noise)
   link <payment_id> <order_id>  tautkan pembayaran ke order (order -> PAID, sumber manual)
   mark-paid <order_id>          tandai order PAID manual tanpa pembayaran tercatat
-  resend-callback <order_id>    jadwalkan ulang callback order.paid
+  resend-callback <order_id>    jadwalkan ulang callback transaction.paid
   hash-key <api_key>            sha256 untuk CLIENTS.api_key_sha256
   gen-secret                    buat token/secret acak (LISTENER_TOKEN, api key, hmac_secret)
 """
@@ -64,7 +64,7 @@ def main(argv=None) -> int:
     p.add_argument("--client", default=None)
     p.add_argument("--ref", default=None)
     sub.add_parser("status").add_argument("order_id")
-    sub.add_parser("list-unmatched")
+    sub.add_parser("list-unmatched").add_argument("--all", action="store_true")
     p = sub.add_parser("link")
     p.add_argument("payment_id", type=int)
     p.add_argument("order_id")
@@ -110,7 +110,7 @@ def main(argv=None) -> int:
                 return 1
             print_order(row)
         elif args.cmd == "list-unmatched":
-            rows = service.list_unmatched(store)
+            rows = service.list_unmatched(store, include_noise=args.all)
             if not rows:
                 print("tidak ada pembayaran unmatched")
             for r in rows:

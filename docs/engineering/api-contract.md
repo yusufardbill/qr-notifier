@@ -1,6 +1,6 @@
 # Kontrak API qr-notifier ↔ aplikasi klien (v1, draft)
 
-Status: Draft | Tanggal: 2026-12-12 | Owner: Engineering
+Status: Draft v1.1 | Tanggal: 2026-12-12 | Owner: Engineering
 Untuk: backend aplikasi Shazia Dev (CekServis dulu). Dasar: ADR-0004, PRD §3a, backlog S1, S1b, S2.
 
 **Kompatibel dengan QRISGate.** CekServis sekarang memakai QRISGate (`POST /api/v1/transactions`,
@@ -155,23 +155,79 @@ tapi aplikasi yang hanya polling (seperti integrasi QRISGate sekarang) tetap ber
 **Penting (ADR-0004):** server jalan di HP. Pasang timeout 10 detik; bila gagal/5xx tampilkan
 "Pembayaran sedang tidak tersedia, coba beberapa saat lagi". Jangan retry otomatis tanpa batas.
 
-## 6. Migrasi dari QRISGate (sisi CekServis)
+## 6. Panduan integrasi CekServis (migrasi dari QRISGate)
+
+Untuk engineer CekServis. Disusun dari kode CekServis per 2026-12-12 (repo `notakilat`:
+`app/core/qrisgate.py`, `app/webhooks/routes.py`, `app/quota/routes.py`).
+
+### 6.1 Yang sudah kompatibel, tanpa ubah kode
+
+| Bagian | Kenapa sudah cocok |
+|---|---|
+| `create_transaction()` | Path, `Authorization: Bearer`, field request dan respons sama. `return_url` dan `include_qr_image` ikut terkirim tapi **diabaikan** (tidak ditolak). |
+| Gambar QR | `qr_image_base64` (base64 tanpa prefix) dibungkus `_as_data_url()` jadi `data:image/png;base64,...` ✅ |
+| `get_transaction()` (polling) | Sudah mengirim Bearer. `PAID`/`EXPIRED` dipetakan oleh `STATUS_MAP` ✅ |
+| `expires_at` | Format `...000Z` terbaca `parse_time()` ✅ |
+
+Catatan: `EXPIRED` di qr-notifier **belum final**. Status ini masih bisa jadi `PAID` (dengan `late: true`)
+bila dibayar ≤ 30 menit setelah `expires_at`. Jangan tutup order permanen saat melihat `EXPIRED` pertama;
+tetap terima `PAID` sesudahnya.
+
+### 6.2 Yang berbeda: webhook / callback
+
+Webhook QRISGate yang sekarang diterima di `POST /webhooks/qrisgate` **tidak cocok** dengan callback
+qr-notifier:
+
+| | QRISGate (handler sekarang) | qr-notifier (§4) |
+|---|---|---|
+| Header timestamp | `X-QRISGate-Timestamp` | `X-QRN-Timestamp` |
+| Header tanda tangan | `X-QRISGate-Signature` | `X-QRN-Signature` (selalu dengan prefix `sha256=`) |
+| Header delivery | `X-QRISGate-Delivery-Id` | `X-QRN-Delivery` |
+| Header event | `X-QRISGate-Event` | `X-QRN-Event` |
+| Nama event | `payment.paid`, `payment.expired`, `payment.cancelled` | hanya `transaction.paid` |
+| Rumus HMAC | `HMAC_SHA256(secret, ts + "." + raw_body)` | **sama** |
+| Body | `external_order_id`, `base_amount` (flat atau di `data`) | flat, field sama + lainnya |
+| Skew maks | 300 s | 300 s |
+
+qr-notifier tidak mengirim event expired/cancelled. Order kedaluwarsa cukup ditentukan dari `expires_at` +
+grace 30 menit, atau dari polling.
+
+### 6.3 Langkah integrasi yang disarankan
+
+1. Env baru (nilai diserahkan pemilik, jangan lewat chat/repo):
+   ```
+   QR_NOTIFIER_BASE_URL=https://qr.notakilat.my.id
+   QR_NOTIFIER_API_KEY=...
+   QR_NOTIFIER_HMAC_SECRET=...
+   ```
+2. Client: pakai ulang `app/core/qrisgate.py` dengan base URL + key dari env di atas, atau buat salinan
+   tipis. Tidak perlu ubah parsing respons.
+3. Webhook: endpoint baru, misal `POST /webhooks/qr-notifier` (CSRF-exempt). Logikanya sama dengan handler
+   QRISGate, tapi memakai header `X-QRN-*`, event `transaction.paid`, dan secret `QR_NOTIFIER_HMAC_SECRET`.
+   Idempotent per `X-QRN-Delivery` / `transaction_id`, cek `base_amount` vs harga order, balas `2xx` ≤ 10 s.
+   Contoh verifikasi ada di §4.
+4. Laporkan URL final webhook ke pemilik/Ops qr-notifier. URL itu diisi ke `callback_url` client
+   `cekservis` di `.env` HP (bukan per request). **Saat ini `callback_url` kosong**, jadi qr-notifier belum
+   mengirim callback dan CekServis harus mengandalkan polling.
+5. Tampilan: QR dari `qr_image_base64`, nominal `total_amount` + teks kode unik, hitung mundur `expires_at`
+   (§2). `checkout_url` selalu `null`.
+6. Error/timeout: server jalan di HP. Timeout 10 s; bila gagal tampilkan "Pembayaran sedang tidak tersedia"
+   (§5).
+7. Cutover: transaksi QRISGate yang masih PENDING saat env diganti harus dicek manual (atau biarkan handler
+   `/webhooks/qrisgate` tetap hidup sementara).
+
+### 6.4 Ringkasan perbedaan
 
 | | QRISGate | qr-notifier |
 |---|---|---|
 | Base URL | `https://qrisgate.web.id` | `https://qr.notakilat.my.id` |
 | Path, field request/response, envelope | — | sama |
-| Auth cek status | contoh tanpa header | **wajib** `Authorization: Bearer` |
 | `transaction_id` | `trx_...` | `trx_` + 16 karakter base62 |
 | `qr_image_base64` | `null` di contoh | PNG base64 terisi |
 | `checkout_url` | URL halaman bayar QRISGate | `null` (tampilkan QR sendiri) |
 | Field tambahan | — | `late`, `created_at`, `paid_at`, `paid_source` (abaikan bila tak perlu) |
-| Status `EXPIRED` | ? | bisa berubah jadi `PAID` dalam 30 menit |
-| Notifikasi lunas | polling | polling **atau** callback HMAC (§4) |
-
-Yang perlu diubah di CekServis: base URL + API key (env), header auth di cek status, tampilkan QR dari
-`qr_image_base64`/`qr_string` bila sebelumnya memakai `checkout_url`, dan perlakukan `EXPIRED` sebagai
-belum final selama 30 menit.
+| Status `EXPIRED` | final | bisa berubah jadi `PAID` dalam 30 menit |
+| Webhook | header `X-QRISGate-*`, `payment.*` | header `X-QRN-*`, `transaction.paid` (§6.2) |
 
 ## 7. Versi
 

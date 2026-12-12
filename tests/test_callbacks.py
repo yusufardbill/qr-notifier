@@ -48,6 +48,8 @@ class WorkerTest(unittest.TestCase):
         self.assertEqual(url, "https://cekservis.example/cb")
         data = json.loads(body)
         self.assertEqual(data["event"], "transaction.paid")
+        self.assertEqual(headers["X-QRN-Event"], "transaction.paid")
+        self.assertEqual(headers["X-QRN-Delivery"], self.cb()["delivery_id"])
         self.assertEqual(data["transaction_id"], self.order["id"])
         self.assertEqual(data["external_order_id"], "r1")
         self.assertEqual(data["total_amount"], self.order["amount"])

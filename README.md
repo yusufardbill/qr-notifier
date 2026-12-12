@@ -53,15 +53,27 @@ ADB tidak bisa menjalankan perintah di dalam Termux, jadi langkah ini diketik la
 2. `cd ~/qr-notifier && pip install -r requirements.txt`
 3. `cp .env.example .env && chmod 600 .env && nano .env` (isi semua nilai; jangan lewat chat/repo)
 4. Tes: `python -m qrnotifier create-order 1000`
-5. Autostart: tambahkan ke `~/.bashrc` **sebelum** baris autostart ai-wa (dan setelah baris tunnel Ops):
-   `[ -f ~/qr-notifier/termux/autostart.sh ] && . ~/qr-notifier/termux/autostart.sh`
+5. Autostart: `~/.bashrc` di HP sudah berisi baris 1 = tunnel (Ops), baris 2 = ai-wa. Baris app harus
+   **disisipkan sebagai baris 2** (di antara keduanya), jangan di-append di akhir:
+   ```bash
+   sed -i '2i [ -f ~/qr-notifier/termux/autostart.sh ] \&\& . ~/qr-notifier/termux/autostart.sh' ~/.bashrc
+   head -3 ~/.bashrc    # cek: tunnel, qr-notifier, ai-wa
+   ```
 6. Log: `tail -f ~/qr-notifier/logs/qr-notifier.log`
+7. Relay Bridge (v1.3+): tempel `LISTENER_TOKEN` yang sama di app, tekan **Simpan token**.
 
-Relay Bridge perlu update agar mengirim notifikasi DANA ke `/webhook` (architecture.md §7, belum dikerjakan).
+Kalau mengetik ke Termux lewat ADB, buka sesi baru dulu (Ctrl+Alt+C). Sesi pertama menjalankan ai-wa di
+foreground; jangan kirim tombol ke sana.
+
+Cek dari internet (tunnel Ops sudah live): `curl https://qr.notakilat.my.id/healthz` → `200` bila app jalan,
+`502` bila app mati.
 
 ## Status
 
 - Selesai: buat order + QRIS dinamis + kode unik, reuse `external_ref`, matching nominal (tepat waktu / late /
   unmatched / bayar dobel / dedup), callback HMAC + retry, heartbeat, healthchecks, CLI manual.
-- **Parser notifikasi DANA masih provisional**: menunggu contoh teks asli dari uji E2E. Sampai itu, hanya teks
-  yang jelas "uang masuk" yang dicocokkan otomatis; sisanya masuk `list-unmatched` (tidak hilang).
+- Relay Bridge v1.3 mengirim notifikasi DANA ke `/webhook` (antrean bila server mati, heartbeat dari Watchdog).
+- Parser notifikasi DANA sudah diuji dengan 1 sampel asli ("Rp519 diterima di ...",
+  `docs/engineering/dana-notification-samples.md`). Teks yang tidak jelas "uang masuk" tetap masuk
+  `list-unmatched` (tidak hilang).
+- Belum: uji E2E di HP (install Termux + token Relay Bridge).

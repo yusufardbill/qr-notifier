@@ -179,6 +179,20 @@ class NotificationTest(unittest.TestCase):
         r = self.handle(p, T0 + 1000)
         self.assertEqual((r.outcome, r.detail), ("unmatched", "amount_unparsed"))
 
+    def test_promo_is_noise_hidden_but_kept(self):
+        # Sampel E2E 2026-12-12: promo DANA, tanpa nominal dan tanpa kata uang masuk.
+        p = notif("")
+        p.update(title="DANA", text="Peluang menang trip Korea! Cek sekarang", channel="fcm_default_channel_sound_1")
+        r = self.handle(p, T0 + 1000)
+        self.assertEqual((r.outcome, r.detail), ("unmatched", "noise"))
+        self.assertEqual(service.list_unmatched(self.store), [])
+        self.assertEqual(len(service.list_unmatched(self.store, include_noise=True)), 1)
+        # Promo yang menyebut nominal tetap tampil (bisa saja format pembayaran baru).
+        p2 = notif("")
+        p2.update(key="k2", text="Cashback Rp10.000 untuk transaksi pertama")
+        self.assertEqual(self.handle(p2, T0 + 2000).detail, "not_incoming")
+        self.assertEqual(len(service.list_unmatched(self.store)), 1)
+
     def test_amount_from_big_text(self):
         p = notif("")
         p.update(title="Pembayaran Masuk", text="", big_text=f"{self.amount_text} diterima di ShaziaDev, Service.")
@@ -199,6 +213,40 @@ class NotificationTest(unittest.TestCase):
         r = self.handle(notif(self.amount_text, post_time=T0 + 10 * 60 * 60 * 1000), T0 + 1000)
         self.assertEqual(r.outcome, "matched")
         self.assertEqual(self.order_row()["paid_at"], T0 + 1000)
+
+
+class HistoryTest(unittest.TestCase):
+    def test_summary_and_lists(self):
+        store = temp_store()
+        paid, _ = service.create_order(store, STATIC, "cekservis", "r1", 20000, T0)
+        pending, _ = service.create_order(store, STATIC, "cekservis", "r2", 30000, T0 + 1000)
+        amount = f"Rp{paid['amount']:,}".replace(",", ".")
+        service.handle_notification(store, notif(amount, key="a"), T0 + 2000)
+        service.handle_notification(store, notif("Rp5.000", key="b"), T0 + 3000)          # no_order
+        promo = notif("", key="c")
+        promo["text"] = "Peluang menang trip Korea!"
+        service.handle_notification(store, promo, T0 + 4000)                             # noise
+        store.set_state("last_heartbeat", str(T0))
+
+        h = service.history(store, T0 + 5000)
+        self.assertEqual(h["summary"], {"today_paid_count": 1, "today_paid_total": paid["amount"],
+                                        "pending_count": 1, "unmatched_count": 1, "last_heartbeat": T0})
+        self.assertEqual([o["transaction_id"] for o in h["orders"]], [pending["id"], paid["id"]])
+        self.assertEqual([o["status"] for o in h["orders"]], ["PENDING", "PAID"])
+        self.assertEqual(len(h["payments"]), 2)                                          # promo tidak tampil
+        unmatched, matched = h["payments"]
+        self.assertEqual((unmatched["amount"], unmatched["matched"], unmatched["note"]), (5000, False, "no_order"))
+        self.assertEqual((matched["transaction_id"], matched["external_order_id"]), (paid["id"], "r1"))
+        self.assertIn("menerima", matched["text"])
+
+    def test_today_starts_at_midnight_wib(self):
+        store = temp_store()
+        # 2026-12-12 16:59:59 UTC = 23:59:59 WIB; dibayar lalu dilihat 2 detik kemudian (hari berikutnya WIB).
+        t = 1_797_094_799_000
+        order, _ = service.create_order(store, STATIC, "cekservis", "r1", 20000, t - 60_000)
+        service.mark_paid_manual(store, order["id"], t)
+        self.assertEqual(service.history(store, t + 500)["summary"]["today_paid_count"], 1)
+        self.assertEqual(service.history(store, t + 2000)["summary"]["today_paid_count"], 0)
 
 
 class ManualTest(unittest.TestCase):

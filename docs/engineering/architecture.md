@@ -62,6 +62,7 @@ dipakai sebagai otorisasi.** IP asli pemanggil dari tunnel ada di `CF-Connecting
 | `GET /healthz` | ya | tanpa auth | 200 `{"ok":true}` bila SQLite bisa dibaca; < 1 detik, tanpa I/O jaringan |
 | `POST /webhook` | tidak (404 di tunnel) | Bearer token listener | Notifikasi dari Relay Bridge |
 | `POST /heartbeat` | tidak | Bearer token listener | Catat waktu terakhir listener hidup |
+| `GET /admin/history?limit=50` | tidak (Cloudflare 404) | Bearer token listener | Riwayat hanya-baca untuk layar Relay Bridge (ADR-0005) |
 
 Tunnel hanya meneruskan path `^/(api/v1/transactions(/[^/]*)?|healthz)$`; itu lapisan pertama, bukan pengganti auth.
 Pembandingan token pakai `hmac.compare_digest`.

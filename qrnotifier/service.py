@@ -163,6 +163,11 @@ def handle_notification(store, payload: dict, now_ms: int, dana_user: str = "0")
             con.execute("UPDATE payments SET note = ? WHERE id = ?", (note, pid))
             return NotificationResult("unmatched", payment_id=pid, detail=note)
 
+        if amount is None and kind != parser.INCOMING:
+            # Promo/info DANA ("Peluang menang trip...") tanpa nominal dan tanpa kata uang masuk. Tetap disimpan
+            # (raw ada, D7) tapi tidak ditampilkan di list-unmatched / riwayat supaya tidak menenggelamkan
+            # pembayaran sungguhan. Teks yang punya "Rp..." tetap unmatched biasa.
+            return unmatched("noise")
         if amount is None:
             return unmatched("amount_unparsed")
         if kind != parser.INCOMING:
@@ -202,7 +207,73 @@ def mark_paid_manual(store, order_id: str, now_ms: int, payment_id: int | None =
         _mark_paid(con, order, paid_at, "manual", payment_id, now_ms)
 
 
-def list_unmatched(store, limit: int = 50):
+def list_unmatched(store, limit: int = 50, include_noise: bool = False):
+    sql = "SELECT * FROM payments WHERE matched = 0"
+    if not include_noise:
+        sql += " AND COALESCE(note, '') != 'noise'"
     with store.read() as con:
-        return con.execute("SELECT * FROM payments WHERE matched = 0 ORDER BY received_at DESC LIMIT ?",
-                           (limit,)).fetchall()
+        return con.execute(sql + " ORDER BY received_at DESC LIMIT ?", (limit,)).fetchall()
+
+
+WIB_OFFSET_MS = 7 * 60 * 60 * 1000
+
+
+def _payment_text(raw: str) -> str:
+    try:
+        p = json.loads(raw)
+    except ValueError:
+        return ""
+    text = str(p.get("text") or p.get("big_text") or p.get("title") or "")
+    return text[:200]
+
+
+def history(store, now_ms: int, limit: int = 50) -> dict:
+    """Ringkasan + riwayat untuk layar monitoring di HP (GET /admin/history). Hanya baca.
+
+    "Hari ini" = sejak 00:00 WIB. Notifikasi `noise` (promo) tidak ikut.
+    """
+    limit = max(1, min(limit, 200))
+    day_start = (now_ms + WIB_OFFSET_MS) // 86_400_000 * 86_400_000 - WIB_OFFSET_MS
+    with store.read() as con:
+        paid = con.execute("SELECT COUNT(*) n, COALESCE(SUM(amount), 0) total FROM orders "
+                           "WHERE status = 'PAID' AND paid_at >= ?", (day_start,)).fetchone()
+        pending = con.execute("SELECT COUNT(*) FROM orders WHERE status = 'PENDING' AND expires_at > ?",
+                              (now_ms,)).fetchone()[0]
+        unmatched = con.execute("SELECT COUNT(*) FROM payments WHERE matched = 0 "
+                                "AND COALESCE(note, '') != 'noise'").fetchone()[0]
+        orders = con.execute("SELECT * FROM orders ORDER BY created_at DESC LIMIT ?", (limit,)).fetchall()
+        payments = con.execute(
+            "SELECT p.*, o.id AS order_id, o.external_ref FROM payments p LEFT JOIN orders o ON o.payment_id = p.id "
+            "WHERE COALESCE(p.note, '') != 'noise' ORDER BY p.received_at DESC LIMIT ?", (limit,)).fetchall()
+        hb = con.execute("SELECT v FROM state WHERE k = 'last_heartbeat'").fetchone()
+    return {
+        "now": now_ms,
+        "summary": {
+            "today_paid_count": paid["n"],
+            "today_paid_total": paid["total"],
+            "pending_count": pending,
+            "unmatched_count": unmatched,
+            "last_heartbeat": int(hb[0]) if hb else None,
+        },
+        "orders": [{
+            "transaction_id": o["id"],
+            "client": o["client"],
+            "external_order_id": o["external_ref"],
+            "total_amount": o["amount"],
+            "status": order_status(o, now_ms),
+            "late": bool(o["late"]),
+            "paid_source": o["paid_source"],
+            "created_at": o["created_at"],
+            "paid_at": o["paid_at"],
+        } for o in orders],
+        "payments": [{
+            "id": p["id"],
+            "amount": p["amount"],
+            "matched": bool(p["matched"]),
+            "note": p["note"],
+            "transaction_id": p["order_id"],
+            "external_order_id": p["external_ref"],
+            "text": _payment_text(p["raw"]),
+            "paid_at": p["paid_at"],
+        } for p in payments],
+    }
